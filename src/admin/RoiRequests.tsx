@@ -31,12 +31,21 @@ export function RoiRequests() {
   const [tab, setTab] = useState<Tab>('pending');
   const [pay, setPay] = useState<RoiRequest | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [bulk, setBulk] = useState<RoiRequest[] | null>(null);
   const act = useAction();
   const head = <PageHead crumbs={['ROI requests']} title="ROI & IB bonus requests" sub="Investors request a month’s ROI any day after it ends (in November → October; missed months can be requested together). IBs can request for anyone under them, and their own IB bonus. ROI and bonus that are not requested stay pending." />;
   if (q.error) return <>{head}<ErrorNote msg={q.error} retry={q.reload} /></>;
   if (!q.data) return <>{head}<Loading /></>;
   const { reqs, pm } = q.data;
   const rows = reqs.filter(r => tab === 'all' || r.status === tab);
+  // Selection: only requests still to pay can be selected
+  const selectable = rows.filter(r => r.status === 'pending');
+  const chosen = selectable.filter(r => sel.has(r.id));
+  const allOn = selectable.length > 0 && chosen.length === selectable.length;
+  const toggle = (id: string) => setSel(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggleAll = () => setSel(allOn ? new Set() : new Set(selectable.map(r => r.id)));
+  const chosenSum = (() => { const t = (c: string) => chosen.filter(r => curOf(r) === c).reduce((x, r) => x + Number(r.amount), 0); return moneyBoth(t('INR'), t('AED')); })();
   // INR and AED kept apart (AED investors' requests in AED)
   const sum = (s: string) => { const rs = reqs.filter(r => r.status === s), t = (c: string) => rs.filter(r => curOf(r) === c).reduce((x, r) => x + Number(r.amount), 0); return moneyBoth(t('INR'), t('AED')); };
   const cancel = async (r: RoiRequest) => { const x = await act.run(() => rpc('cancel_roi_request', { p_id: r.id, p_reason: 'Cancelled by the company' }), ['Request cancelled', r.code + ' · its ROI is pending again']); if (x !== undefined) { refreshAll(); q.reload(); } };
@@ -51,15 +60,22 @@ export function RoiRequests() {
       </div>
       <div className="card">
         <div className="card-b"><div className="chips">
-          {([['pending', 'Payment processed'], ['completed', 'Payment fulfilled'], ['cancelled', 'Cancelled'], ['all', 'All']] as [Tab, string][]).map(([k, l]) => <button key={k} type="button" className={'chip ' + (tab === k ? 'on' : '')} onClick={() => setTab(k)}>{l}</button>)}
-        </div></div>
+          {([['pending', 'Payment processed'], ['completed', 'Payment fulfilled'], ['cancelled', 'Cancelled'], ['all', 'All']] as [Tab, string][]).map(([k, l]) => <button key={k} type="button" className={'chip ' + (tab === k ? 'on' : '')} onClick={() => { setTab(k); setSel(new Set()); }}>{l}</button>)}
+        </div>
+          {selectable.length > 0 && <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
+            <label className="check"><input type="checkbox" checked={allOn} onChange={toggleAll} /> Select all</label>
+            <span className="muted" style={{ fontSize: 13 }}>{chosen.length ? `${chosen.length} selected · ${chosenSum}` : 'None selected'}</span>
+            <button className="btn primary sm" disabled={!chosen.length} onClick={() => setBulk(chosen)}>Mark fulfilled{chosen.length ? ` (${chosen.length})` : ''}</button>
+          </div>}
+        </div>
         {!rows.length ? <div className="card-b"><Empty title="No requests here">ROI requests from investors and IBs appear here.</Empty></div> : (
           <div className="tbl"><table>
-            <thead><tr><th>Request</th><th>Investor</th><th>Requested by</th><th>Months</th><th className="n">Amount</th><th>Pay to</th><th>Status</th><th /></tr></thead>
+            <thead><tr><th style={{ width: 32 }}>{selectable.length > 0 && <input type="checkbox" aria-label="Select all" checked={allOn} onChange={toggleAll} />}</th><th>Request</th><th>Investor</th><th>Requested by</th><th>Months</th><th className="n">Amount</th><th>Pay to</th><th>Status</th><th /></tr></thead>
             <tbody>{rows.flatMap(r => {
               const who = pm.get(r.investor_id), by = r.requested_by !== r.investor_id ? pm.get(r.requested_by) : null;
               const main = (
                 <tr key={r.id} className="click" onClick={() => setOpen(open === r.id ? null : r.id)}>
+                  <td onClick={e => e.stopPropagation()}>{r.status === 'pending' && <input type="checkbox" aria-label={'Select ' + r.code} checked={sel.has(r.id)} onChange={() => toggle(r.id)} />}</td>
                   <td className="mono">{r.code} <KindTag r={r} /><span className="sub">{date(r.requested_on)}</span></td>
                   <td>{who ? <Link to={'/admin/investors/' + who.code} onClick={e => e.stopPropagation()}><b>{who.full_name}</b></Link> : '—'}<span className="sub">{who?.code}{who?.phone ? ' · ' + who.phone : ''}</span></td>
                   <td>{by ? <>{by.full_name}<span className="sub">IB</span></> : 'Self'}</td>
@@ -73,14 +89,42 @@ export function RoiRequests() {
                 </tr>
               );
               if (open !== r.id) return [main];
-              return [main, <tr key={r.id + ':d'}><td colSpan={8}><div className="hint" style={{ marginBottom: 4 }}>{r.kind === 'bonus' ? 'IB bonus from:' : 'Released highest ROI first:'}</div>
+              return [main, <tr key={r.id + ':d'}><td colSpan={9}><div className="hint" style={{ marginBottom: 4 }}>{r.kind === 'bonus' ? 'IB bonus from:' : 'Released highest ROI first:'}</div>
                 {(r.items || []).map((it, k) => <div key={k} className="sub" style={{ display: 'block' }}>{it.investor ? it.investor + ' · ' : ''}<span className="mono">{it.code}</span> · {rateShort(it.rate)} · {it.month ? monthText(it.month) : ''} · {rm(it.amount, r)}</div>)}</td></tr>];
             })}</tbody>
           </table></div>
         )}
       </div>
       {pay && <PayDialog r={pay} who={pm.get(pay.investor_id)?.full_name || ''} onClose={() => { setPay(null); q.reload(); }} />}
+      {bulk && <BulkPayDialog list={bulk} onClose={() => { setBulk(null); setSel(new Set()); q.reload(); }} />}
     </>
+  );
+}
+
+/** Mark several selected requests fulfilled at once, with one paid-on date and reference. */
+function BulkPayDialog({ list, onClose }: { list: RoiRequest[]; onClose: () => void }) {
+  const act = useAction();
+  const [on, setOn] = useState(today());
+  const [ref, setRef] = useState('');
+  const total = (() => { const t = (c: string) => list.filter(r => curOf(r) === c).reduce((x, r) => x + Number(r.amount), 0); return moneyBoth(t('INR'), t('AED')); })();
+  const go = async () => {
+    let done = 0;
+    const x = await act.run(async () => {
+      for (const r of list) { await rpc('admin_complete_roi_request', { p_id: r.id, p_paid_on: on || today(), p_ref: ref.trim() }); done++; }
+      return done;
+    }, ['Payment fulfilled', `${list.length} request${list.length === 1 ? '' : 's'} · ${total} · investors now see them as paid`]);
+    if (x !== undefined || done > 0) { refreshAll(); onClose(); }
+  };
+  return (
+    <Modal title={`Mark ${list.length} request${list.length === 1 ? '' : 's'} as payment fulfilled?`} sub={`Total ${total}. Each is released highest ROI first.`} onClose={onClose}
+      foot={<><button className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" onClick={go} disabled={act.busy}>{act.busy ? 'Saving…' : `Mark fulfilled (${list.length})`}</button></>}>
+      <div className="form">
+        <div className="f-row">
+          <Field label="Paid on"><DateInput className="input" max={today()} value={on} onChange={e => setOn(e.target.value)} /></Field>
+          <Field label="Payment reference" hint="UTR, receipt no. (optional). Saved on every selected request."><input className="input mono" value={ref} onChange={e => setRef(e.target.value)} /></Field>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
