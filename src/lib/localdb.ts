@@ -404,6 +404,9 @@ export function redact(table: string, r: Row): Row {
 export function canWrite(table: string): boolean { return isAdmin() && ['documents'].includes(table); }
 
 /* ---------- accrual engine ---------- */
+/** December 2026: the company gives no ROI or IB bonus to pay for this month. Its ROI and bonus are calculated straight away
+ *  (without waiting for the month to end) and recorded as already paid, so there is nothing to request or pay. */
+const PAID_MONTH = '2026-12', PAID_MONTH_REF = 'December 2026';
 function runAccrualsFor(i: Row, asOf: string, idx?: Map<string, Row[]>): number {
   if (!i.start_date || !LIVE.includes(i.status)) return 0;
   if (i.accrual_mode === 'anniversary_review') return 0; // recorded before calendar months with returns already paid: flagged for the Super Admin
@@ -412,7 +415,7 @@ function runAccrualsFor(i: Row, asOf: string, idx?: Map<string, Row[]>): number 
   const mine = idx ? (idx.get(i.id) || []) : T('accruals').filter(a => a.investment_id === i.id);
   // calendar months: started 10 Oct → 11–31 Oct (pro-rata), then 1–30 Nov, 1–31 Dec …; a month is accrued once it has ended
   for (const full of periodsOf(i, asOf)) {
-    if (full.end >= asOf) break;
+    if (full.end >= asOf && full.end.slice(0, 7) !== PAID_MONTH) break;
     const k = full.k, end = full.end;
     // a month already accrued only in part (it used to stop at the lock-in end) gets the rest of the month as a top-up
     const have = mine.filter(a => a.period_no === k && (a.kind === 'regular' || a.kind === 'stub'));
@@ -426,7 +429,8 @@ function runAccrualsFor(i: Row, asOf: string, idx?: Map<string, Row[]>): number 
     const acc = { id: uuid(), investment_id: i.id, period_no: k, kind, period_start: p.start, period_end: end, accrual_date: end, days: p.days, days_in_period: p.daysInMonth, amount: mineAmt, reverses_id: null, reason: null, created_by: null, created_at: nowIso() };
     T('accruals').push(acc); mine.push(acc); if (idx && !idx.has(i.id)) idx.set(i.id, mine); n++;
     // months up to the closing date (everything already given) are recorded as paid straight away
-    const cl = settings().paid_until as Row | undefined, closed = !!cl && end <= String(cl.end);
+    const cl0 = settings().paid_until as Row | undefined, decPaid = end.slice(0, 7) === PAID_MONTH;
+    const cl = decPaid ? { ref: PAID_MONTH_REF, on: today() } : cl0, closed = decPaid || (!!cl0 && end <= String(cl0.end));
     const pay = { id: uuid(), code: 'PAY-' + pad(nextSeq('payout', 1), 6), accrual_id: acc.id, investment_id: i.id, investor_id: i.investor_id, amount: mineAmt, due_date: addDays(end, i.payout_lag_days), status: closed ? 'paid' : 'accrued',
       batch_ref: null, payment_ref: closed ? cl!.ref : null, failure_reason: null, approved_by: null, approved_at: null, sent_by: null, sent_at: null, confirmed_by: null, confirmed_at: null, paid_on: closed ? cl!.on : null, closed, updated_at: nowIso() };
     T('payouts').push(pay);
@@ -2476,9 +2480,10 @@ export const current = () => S;
  *  (recording, editing, withdrawals) already check their own investment straight away. */
 function dailyAccruals() {
   const d = Number(today().replace(/-/g, ''));
-  if (S.seq.accruals_day === d) return;
+  // one extra run the first time after December 2026 was set as paid, so it shows as paid straight away
+  if (S.seq.accruals_day === d && S.seq.dec2026_paid) return;
   runAllAccruals();
-  S.seq.accruals_day = d;
+  S.seq.accruals_day = d; S.seq.dec2026_paid = 1;
 }
 export function catchUp() { const prev = currentUid; currentUid = null; try { fixAedRate(); fixAedEntries(); fixAdarshInr(); toCalendarMonths(); bonusOnTop(); applyRateChanges(); dailyAccruals(); paidPast(); bonusOwners(); const st = settings(); if (st && st.tagline === 'Every investment, return and maturity in one place.') { st.tagline = 'Every investment and return in one place.'; persist('settings'); } } finally { currentUid = prev; } }
 /** One-time: the AED rate is fixed at 1 AED = ₹25 (manual, so the daily market rate no longer changes it). The Super Admin
