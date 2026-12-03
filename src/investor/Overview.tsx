@@ -80,6 +80,13 @@ export function Overview() {
 
   return (
     <>
+      {/* December disclaimer: no trading, ROI or IB bonus in December (every year) */}
+      <div className="note" style={{ marginBottom: 18, textAlign: 'center', lineHeight: 1.6 }}>
+        <b style={{ display: 'block', fontSize: 15, marginBottom: 4 }}>⚠️ Disclaimer</b>
+        Based on historical data, trading volumes are low during the Christmas and New Year holidays. As part of our strategic investment approach,
+        the company does not trade in December each year. As a result, <b>no profits are generated for the month of December</b>, and <b>no ROI or IB bonus
+        will be released for the month of December</b>.
+      </div>
       <PageHead crumbs={['Overview']} title={`Welcome back, ${first}`} sub={`Figures as of ${date(t)}. Returns are simple interest on your original principal.`}
         actions={<button className="btn" onClick={() => nav('/portal/statement')}><Icon name="download" />Account statement</button>} />
 

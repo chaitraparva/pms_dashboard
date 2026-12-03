@@ -112,13 +112,13 @@ export function Drawer({ title, sub, onClose, children, foot }: { title: string;
     </>
   );
 }
-export function Modal({ title, sub, onClose, children, foot, wide }: { title: string; sub?: ReactNode; onClose: () => void; children?: ReactNode; foot: ReactNode; wide?: boolean }) {
+export function Modal({ title, sub, onClose, children, foot, wide, center }: { title: string; sub?: ReactNode; onClose: () => void; children?: ReactNode; foot: ReactNode; wide?: boolean; center?: boolean }) {
   useEscape(onClose);
   return (
     <>
       <div className="scrim" onClick={onClose} />
       <div className={'modal' + (wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="mh">{wide && <button className="x" onClick={onClose} aria-label="Close">×</button>}<h3>{title}</h3>{sub && <p className="hint">{sub}</p>}</div>
+        <div className="mh" style={center ? { textAlign: 'center' } : undefined}>{wide && <button className="x" onClick={onClose} aria-label="Close">×</button>}<h3>{title}</h3>{sub && <p className="hint">{sub}</p>}</div>
         {children && <div className="mb">{children}</div>}
         <div className="mf">{foot}</div>
       </div>

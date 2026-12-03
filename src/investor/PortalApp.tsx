@@ -89,7 +89,7 @@ function DecemberNotice() {
   if (!open) return null;
   const close = () => { try { localStorage.setItem('pms-dec-notice', key); } catch { /* private mode */ } setOpen(false); };
   return (
-    <Modal title="⚠️ Disclaimer" onClose={close}
+    <Modal title="⚠️ Disclaimer" center onClose={close}
       foot={<button className="btn primary" onClick={close}>I understand</button>}>
       <p style={{ margin: 0, lineHeight: 1.6 }}>
         Based on historical data, trading volumes are low during the Christmas and New Year holidays. As part of our
