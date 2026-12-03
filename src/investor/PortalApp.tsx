@@ -89,14 +89,14 @@ function DecemberNotice() {
   if (!open) return null;
   const close = () => { try { localStorage.setItem('pms-dec-notice', key); } catch { /* private mode */ } setOpen(false); };
   return (
-    <Modal title="Notice: No trading in December" onClose={close}
+    <Modal title="⚠️ Disclaimer" onClose={close}
       foot={<button className="btn primary" onClick={close}>I understand</button>}>
       <p style={{ margin: 0, lineHeight: 1.6 }}>
         Based on historical data, trading volumes are low during the Christmas and New Year holidays. As part of our
         strategic investment approach, the company does not trade in December each year.
       </p>
       <p style={{ margin: '12px 0 0', lineHeight: 1.6 }}>
-        As a result, <b>no profits are generated for December</b>, and <b>no ROI or IB bonus will be released in January</b> for that month.
+        As a result, <b>no profits are generated for the month of December</b>, and <b>no ROI or IB bonus will be released for the month of December</b>.
       </p>
     </Modal>
   );
