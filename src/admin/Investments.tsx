@@ -7,7 +7,7 @@ import { AedNote, CurChips, toInr, type AmtCur } from '../ui/CurAmount';
 import { uploadDocument, openDocument, deleteDocument, uploadAttachment } from '../lib/docs';
 import { downloadCsv } from '../lib/csv';
 import { recordInvestmentFull } from '../lib/adminApi';
-import { money, date, dateShort, dateTime, rate, today, addMonths, daysBetween, investmentLabel, isUnlocked, lockinText, rateShort, LEDGER_TYPE, calendarPeriods, firstPeriodText, roiWayText, setDisplayCurrency, moneyIn, moneyBoth, invCurrency, moneyInv, sumByCur, aedRate as aedK } from '../lib/format';
+import { money, date, dateShort, dateTime, rate, today, addMonths, daysBetween, investmentLabel, isUnlocked, lockinText, rateShort, LEDGER_TYPE, calendarPeriods, isNoRoiMonth, firstPeriodText, roiWayText, setDisplayCurrency, moneyIn, moneyBoth, invCurrency, moneyInv, sumByCur, aedRate as aedK } from '../lib/format';
 import type { Investment, Balance, Branch, Profile, Plan, Accrual, Payout, LedgerEntry } from '../lib/types';
 import { DataTable, Col } from '../ui/DataTable';
 import { Kpi, Empty, ErrorNote, Loading, PageHead, InvBadge, PayBadge, LedgerBadge, Badge, Drawer, Modal, Field, useAction } from '../ui/kit';
@@ -687,9 +687,9 @@ export function InvestmentDetail() {
     const pay = acc ? payouts.find(x => x.accrual_id === acc.id) : undefined;
     const days = acc ? acc.days : p!.days, dim = acc ? acc.days_in_period : p!.daysInMonth;
     return { k, acc, rev, pay, from: acc ? acc.period_start : p!.start, to: acc ? acc.period_end : p!.end, on: acc ? acc.accrual_date : p!.end, days, dim,
-      amount: acc ? Number(acc.amount) : Math.round(Number(i.monthly_return) * days / dim * 100) / 100 };
+      amount: acc ? Number(acc.amount) : isNoRoiMonth(p!.end) ? 0 : Math.round(Number(i.monthly_return) * days / dim * 100) / 100 };
   });
-  const lockinTotal = Math.round(cal.reduce((x, p) => x + Number(i.monthly_return) * p.days / p.daysInMonth, 0) * 100) / 100;
+  const lockinTotal = Math.round(cal.filter(p => !isNoRoiMonth(p.end)).reduce((x, p) => x + Number(i.monthly_return) * p.days / p.daysInMonth, 0) * 100) / 100;
   const shownSchedule = closed ? schedule.filter(r => r.acc) : schedule;
 
   const openAmendDoc = (path: string) => act.run(() => openDocument(path));

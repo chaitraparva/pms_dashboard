@@ -174,6 +174,8 @@ export function calendarPeriods(start: string, maturity: string | null, upTo?: s
   }
   return out;
 }
+/** No trading in December (every year): December earns no ROI and no IB bonus, so it is never billed or released. */
+export const isNoRoiMonth = (d: string) => String(d).slice(5, 7) === '12';
 /** The return for one period at a monthly rate: a full month earns the whole monthly return, a part month its share of days. */
 export const periodAmount = (principal: number, ratePct: number, p: Pick<CalPeriod, 'days' | 'daysInMonth'>) =>
   Math.round((principal * ratePct / 100) * (p.days / p.daysInMonth) * 100 + 1e-9) / 100;

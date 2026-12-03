@@ -2,7 +2,7 @@
 // The PMS data engine. It runs on the server (api/db.ts): every request loads the company's data from Neon,
 // runs one query or action here with the signed-in user's rights, and saves what changed.
 // Every money-moving action below follows the original database rules.
-import { splitRate, investorPlanName, defaultBonus, STANDARD_PLANS, calendarPeriods, type CalPeriod } from './format.js';
+import { splitRate, investorPlanName, defaultBonus, STANDARD_PLANS, calendarPeriods, isNoRoiMonth, type CalPeriod } from './format.js';
 
 type Row = Record<string, any>;
 export interface Store { v: number; tables: Record<string, Row[]>; seq: Record<string, number>; users: { id: string; email: string; pw: string }[] }
@@ -231,6 +231,8 @@ export function runningMonth(i: Row, asOf = today()): { from: string; to: string
   const p = periodsOf(i, asOf).find(x => x.start <= asOf && x.end >= asOf);
   if (!p) return null;
   const sub: CalPeriod = { ...p, end: asOf, days: diffDays(p.start, asOf) + 1, full: false };
+  // December: no trading, so nothing is earned this month
+  if (isNoRoiMonth(asOf)) return { from: p.start, to: asOf, days: sub.days, days_in_month: p.daysInMonth, roi: 0, bonus: 0 };
   const { mine: roi, bonus } = periodAmounts(i, sub);
   return { from: p.start, to: asOf, days: sub.days, days_in_month: p.daysInMonth, roi, bonus: Math.max(0, bonus) };
 }
@@ -414,6 +416,8 @@ function runAccrualsFor(i: Row, asOf: string, idx?: Map<string, Row[]>): number 
   for (const full of periodsOf(i, asOf)) {
     if (full.end >= asOf) break;
     const k = full.k, end = full.end;
+    // December: no trading, so no ROI and no IB bonus for the month (nothing is recorded for it)
+    if (isNoRoiMonth(end)) continue;
     // a month already accrued only in part (it used to stop at the lock-in end) gets the rest of the month as a top-up
     const have = mine.filter(a => a.period_no === k && (a.kind === 'regular' || a.kind === 'stub'));
     const covered = have.map(a => String(a.period_end)).sort().pop();
@@ -491,7 +495,7 @@ function closeIfEmpty(i: Row) {
   // principal is 0 from the request date, so the last earning day is the day before it; close once that month is accrued
   const last = addDays(d, -1);
   const owed = last >= i.start_date ? periodsOf(i, last).filter(p => p.start <= last).pop() : undefined;
-  if (owed && !T('accruals').some(ac => ac.investment_id === i.id && ac.period_no === owed.k && ac.kind === 'regular')) return;
+  if (owed && !isNoRoiMonth(owed.end) && !T('accruals').some(ac => ac.investment_id === i.id && ac.period_no === owed.k && ac.kind === 'regular')) return;
   i.status = 'redeemed'; i.updated_at = nowIso();
 }
 /** The hourly job of the old server: run on load and every hour while the app is open. */
@@ -820,6 +824,25 @@ function completeRoiRequest(a: Row) {
   if (r.requested_by && r.requested_by !== r.investor_id) notify(r.requested_by, 'roi_paid', what + r.code + ' · payment fulfilled', fmtMoney(r.amount, r.investor_id, r.currency) + ' for ' + (T('profiles').find(x => x.id === r.investor_id)?.full_name || ''), '/portal/roi', 'roi_requests', r.id + ':done-ib');
   audit(r.kind === 'bonus' ? 'bonus.complete' : 'roi.complete', 'roi_request', r.id, r.code, what + 'paid', { status: 'pending' }, { status: 'completed', paid_on: on, reference: ref });
 }
+/** Super Admin: a request marked "Payment fulfilled" by mistake goes back to "Payment processed" (pending).
+ *  Its returns and IB bonuses become unpaid again, the payment lines in the statements and the "payment fulfilled"
+ *  notifications are removed, and it can be marked fulfilled (or cancelled) again later. */
+function reopenRoiRequest(a: Row) {
+  requireAdmin();
+  const r = T('roi_requests').find(x => x.id === a.p_id) || fail('Request not found.');
+  if (r.status !== 'completed') fail(`${r.code} is not marked as payment fulfilled.`);
+  const before = { status: r.status, completed_on: r.completed_on, payment_ref: r.payment_ref };
+  const pays = T('payouts').filter(p => p.roi_request_id === r.id && p.status === 'paid');
+  pays.forEach(p => Object.assign(p, { status: 'accrued', approved_by: null, approved_at: null, batch_ref: null, sent_by: null, sent_at: null,
+    payment_ref: null, paid_on: null, confirmed_by: null, confirmed_at: null, failure_reason: null, closed: false, updated_at: nowIso() }));
+  const payIds = new Set(pays.map(p => p.id));
+  S.tables.ledger_entries = T('ledger_entries').filter(l => !(l.source_table === 'payouts' && payIds.has(l.source_id) && l.type === 'return_payout'));
+  T('admin_bonuses').filter(b => b.roi_request_id === r.id && b.status === 'paid')
+    .forEach(b => Object.assign(b, { status: 'accrued', payment_ref: null, paid_on: null, paid_by: null, closed: false, updated_at: nowIso() }));
+  S.tables.notifications = T('notifications').filter(n => !(n.source_table === 'roi_requests' && (n.source_id === r.id + ':done' || n.source_id === r.id + ':done-ib')));
+  Object.assign(r, { status: 'pending', completed_on: null, completed_by: null, payment_ref: null, updated_at: nowIso() });
+  audit(r.kind === 'bonus' ? 'bonus.reopen' : 'roi.reopen', 'roi_request', r.id, r.code, 'Moved back to payment processed', before, { status: 'pending' });
+}
 function cancelRoiRequest(a: Row) {
   const mePr = me() || fail('Not signed in.');
   const r = T('roi_requests').find(x => x.id === a.p_id) || fail('Request not found.');
@@ -1028,6 +1051,7 @@ export function rpcCall(fn: string, a: Row): unknown {
     case 'roi_request_options': return roiOptions(a.p_investor ? String(a.p_investor) : null);
     case 'request_roi': { const ids = requestRoi(a); touched('roi_requests', 'payouts', 'admin_bonuses', 'notifications'); return ids; }
     case 'admin_complete_roi_request': completeRoiRequest(a); touched('roi_requests', 'payouts', 'admin_bonuses', 'ledger_entries', 'notifications'); return null;
+    case 'admin_reopen_roi_request': reopenRoiRequest(a); touched('roi_requests', 'payouts', 'admin_bonuses', 'ledger_entries', 'notifications'); return null;
     case 'cancel_roi_request': cancelRoiRequest(a); touched('roi_requests', 'payouts', 'admin_bonuses', 'notifications'); return null;
     case 'admin_record_withdrawals': {
       // several withdrawals of one investor at once (past or offline ones), saved in date order; one error and nothing is saved

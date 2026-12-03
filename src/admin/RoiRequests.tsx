@@ -39,8 +39,9 @@ export function RoiRequests() {
   if (!q.data) return <>{head}<Loading /></>;
   const { reqs, pm } = q.data;
   const rows = reqs.filter(r => tab === 'all' || r.status === tab);
-  // Selection: only requests still to pay can be selected
-  const selectable = rows.filter(r => r.status === 'pending');
+  // Selection: requests still to pay (to mark fulfilled), or on the "Payment fulfilled" tab, fulfilled ones (to move back)
+  const selStatus = tab === 'completed' ? 'completed' : 'pending';
+  const selectable = rows.filter(r => r.status === selStatus);
   const chosen = selectable.filter(r => sel.has(r.id));
   const allOn = selectable.length > 0 && chosen.length === selectable.length;
   const toggle = (id: string) => setSel(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -48,6 +49,13 @@ export function RoiRequests() {
   const chosenSum = (() => { const t = (c: string) => chosen.filter(r => curOf(r) === c).reduce((x, r) => x + Number(r.amount), 0); return moneyBoth(t('INR'), t('AED')); })();
   // INR and AED kept apart (AED investors' requests in AED)
   const sum = (s: string) => { const rs = reqs.filter(r => r.status === s), t = (c: string) => rs.filter(r => curOf(r) === c).reduce((x, r) => x + Number(r.amount), 0); return moneyBoth(t('INR'), t('AED')); };
+  const reopen = async (list: RoiRequest[]) => {
+    if (!list.length || !window.confirm(`Move ${list.length === 1 ? list[0].code : list.length + ' requests'} back to "Payment processed"? The ROI / bonus becomes unpaid again.`)) return;
+    let done = 0;
+    await act.run(async () => { for (const r of list) { await rpc('admin_reopen_roi_request', { p_id: r.id }); done++; } return done; },
+      ['Moved back to payment processed', `${list.length} request${list.length === 1 ? '' : 's'} · to pay again`]);
+    if (done > 0) { setSel(new Set()); refreshAll(); q.reload(); }
+  };
   const cancel = async (r: RoiRequest) => { const x = await act.run(() => rpc('cancel_roi_request', { p_id: r.id, p_reason: 'Cancelled by the company' }), ['Request cancelled', r.code + ' · its ROI is pending again']); if (x !== undefined) { refreshAll(); q.reload(); } };
   return (
     <>
@@ -65,7 +73,9 @@ export function RoiRequests() {
           {selectable.length > 0 && <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 12 }}>
             <label className="check"><input type="checkbox" checked={allOn} onChange={toggleAll} /> Select all</label>
             <span className="muted" style={{ fontSize: 13 }}>{chosen.length ? `${chosen.length} selected · ${chosenSum}` : 'None selected'}</span>
-            <button className="btn primary sm" disabled={!chosen.length} onClick={() => setBulk(chosen)}>Mark fulfilled{chosen.length ? ` (${chosen.length})` : ''}</button>
+            {selStatus === 'pending'
+              ? <button className="btn primary sm" disabled={!chosen.length} onClick={() => setBulk(chosen)}>Mark fulfilled{chosen.length ? ` (${chosen.length})` : ''}</button>
+              : <button className="btn sm" disabled={!chosen.length || act.busy} onClick={() => reopen(chosen)}>Move to payment processed{chosen.length ? ` (${chosen.length})` : ''}</button>}
           </div>}
         </div>
         {!rows.length ? <div className="card-b"><Empty title="No requests here">ROI requests from investors and IBs appear here.</Empty></div> : (
@@ -75,7 +85,7 @@ export function RoiRequests() {
               const who = pm.get(r.investor_id), by = r.requested_by !== r.investor_id ? pm.get(r.requested_by) : null;
               const main = (
                 <tr key={r.id} className="click" onClick={() => setOpen(open === r.id ? null : r.id)}>
-                  <td onClick={e => e.stopPropagation()}>{r.status === 'pending' && <input type="checkbox" aria-label={'Select ' + r.code} checked={sel.has(r.id)} onChange={() => toggle(r.id)} />}</td>
+                  <td onClick={e => e.stopPropagation()}>{r.status === selStatus && <input type="checkbox" aria-label={'Select ' + r.code} checked={sel.has(r.id)} onChange={() => toggle(r.id)} />}</td>
                   <td className="mono">{r.code} <KindTag r={r} /><span className="sub">{date(r.requested_on)}</span></td>
                   <td>{who ? <Link to={'/admin/investors/' + who.code} onClick={e => e.stopPropagation()}><b>{who.full_name}</b></Link> : '—'}<span className="sub">{who?.code}{who?.phone ? ' · ' + who.phone : ''}</span></td>
                   <td>{by ? <>{by.full_name}<span className="sub">IB</span></> : 'Self'}</td>
@@ -85,7 +95,8 @@ export function RoiRequests() {
                   <td><RoiBadge s={r.status} />{r.status === 'completed' && <span className="sub">{date(r.completed_on)}{r.payment_ref ? ' · ' + r.payment_ref : ''}</span>}</td>
                   <td onClick={e => e.stopPropagation()}>{r.status === 'pending' && <span style={{ display: 'flex', gap: 6 }}>
                     <button className="btn sm primary" onClick={() => setPay(r)}>Mark fulfilled</button>
-                    <button className="btn sm" disabled={act.busy} onClick={() => cancel(r)}>Cancel</button></span>}</td>
+                    <button className="btn sm" disabled={act.busy} onClick={() => cancel(r)}>Cancel</button></span>}
+                    {r.status === 'completed' && <button className="btn sm" disabled={act.busy} onClick={() => reopen([r])}>Undo fulfilled</button>}</td>
                 </tr>
               );
               if (open !== r.id) return [main];
