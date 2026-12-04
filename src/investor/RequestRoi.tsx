@@ -4,7 +4,7 @@ import { useAuth } from '../lib/auth';
 import { useQuery, refreshAll } from '../lib/useQuery';
 import { date, MONTHS, rateShort, moneyOf, moneyIn, moneyBoth, isAedInvestor } from '../lib/format';
 import { Badge, Empty, ErrorNote, Field, Loading, PageHead, useAction } from '../ui/kit';
-import { PayChips, PayFields, PayView, emptyPay, payArgs, payErrors, type PayDetails, type PayMethod } from '../ui/PayTo';
+import { PayChips, PayFields, PayView, emptyPay, payArgs, payErrors, payFrom, type PayDetails, type PayMethod } from '../ui/PayTo';
 import type { BankDetails } from '../lib/types';
 
 /* Request ROI: on any day the investor asks for the ROI of the months that have ended (in November → October),
@@ -39,6 +39,7 @@ export function RequestRoi() {
   const [how, setHow] = useState<Record<string, PayMethod>>({});
   const [pays, setPays] = useState<Record<string, PayDetails>>({});
   const [tried, setTried] = useState<Record<string, boolean>>({});
+  const [useLast, setUseLast] = useState<Record<string, boolean>>({});
   const [forWho, setForWho] = useState<'me' | 'subs' | 'bonus' | null>(null);
   const [sel, setSel] = useState<string[]>([]);
 
@@ -58,7 +59,7 @@ export function RequestRoi() {
       for (const p of withMonths) await rpc('request_roi', { ...(p.kind === 'bonus' ? { p_kind: 'bonus' } : { p_investor: p.id }), p_months: chosen(p), p_method: how[p.id], ...payArgs(how[p.id], pays[p.id] || emptyPay()) });
       return true;
     }, [withMonths[0].kind === 'bonus' ? 'IB bonus requested' : 'ROI requested', `${withMonths.length === 1 ? withMonths[0].name : withMonths.length + ' people'} · the company pays it and you see it here`]);
-    if (r) { setPick({}); setHow({}); setPays({}); setTried({}); setSel([]); refreshAll(); q.reload(); }
+    if (r) { setPick({}); setHow({}); setPays({}); setTried({}); setUseLast({}); setSel([]); refreshAll(); q.reload(); }
   };
   const me = opts.people.find(p => p.self);
   const subs = opts.people.filter(p => !p.self);
@@ -92,6 +93,24 @@ export function RequestRoi() {
               <tr key={(it.bonus_id || it.payout_id || it.investment_id || it.code) + m.month}><td>{monthText(m.month)}</td>{b && <td>{it.investor}</td>}<td className="mono">{it.code}</td><td>{rateShort(it.rate)}</td><td className="n">{it.currency ? moneyIn(it.amount, it.currency) : moneyOf(it.amount, ownId(p))}</td></tr>)))}</tbody>
           </table></div>
           <p className="hint">{b ? 'Your total IB bonus for the chosen month(s), from everyone under you.' : 'Released highest ROI first.'}</p>
+          {(() => {
+            // the bank details used last time for this person (their latest request paid to a bank)
+            const last = reqs.find(r => r.investor_id === p.id && r.method === 'bank' && r.bank_details && r.bank_details.account);
+            if (!last) return null;
+            const bd = last.bank_details!, on = !!useLast[p.id];
+            const tick = (v: boolean) => {
+              setUseLast({ ...useLast, [p.id]: v });
+              if (v) { setHow({ ...how, [p.id]: 'bank' }); setPays({ ...pays, [p.id]: payFrom(last) }); }
+              else { setPays({ ...pays, [p.id]: emptyPay() }); }
+            };
+            return (
+              <label className="check" style={{ alignItems: 'flex-start' }}>
+                <input type="checkbox" checked={on} onChange={e => tick(e.target.checked)} />
+                <span>Fill in my last bank details{p.self || b ? '' : ` for ${p.name}`}
+                  <span className="sub" style={{ display: 'block' }}>{bd.name} · A/c {bd.account} · IFSC {bd.ifsc}{bd.branch ? ' · ' + bd.branch : ''}</span></span>
+              </label>
+            );
+          })()}
           <Field label={`How should the ${w} be paid? *`} err={tried[p.id] && !how[p.id] ? 'Choose bank, UPI, cash or MT5.' : null}>
             <PayChips ways={WAYS} value={how[p.id] || ''} onChange={m => setHow({ ...how, [p.id]: m })} />
           </Field>
