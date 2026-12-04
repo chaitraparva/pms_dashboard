@@ -39,7 +39,7 @@ export function RequestRoi() {
   const [how, setHow] = useState<Record<string, PayMethod>>({});
   const [pays, setPays] = useState<Record<string, PayDetails>>({});
   const [tried, setTried] = useState<Record<string, boolean>>({});
-  const [useLast, setUseLast] = useState<Record<string, boolean>>({});
+  const [useLast, setUseLast] = useState<Record<string, 'bank' | 'upi' | null>>({});
   const [forWho, setForWho] = useState<'me' | 'subs' | 'bonus' | null>(null);
   const [sel, setSel] = useState<string[]>([]);
 
@@ -94,21 +94,31 @@ export function RequestRoi() {
           </table></div>
           <p className="hint">{b ? 'Your total IB bonus for the chosen month(s), from everyone under you.' : 'Released highest ROI first.'}</p>
           {(() => {
-            // the bank details used last time for this person (their latest request paid to a bank)
-            const last = reqs.find(r => r.investor_id === p.id && r.method === 'bank' && r.bank_details && r.bank_details.account);
-            if (!last) return null;
-            const bd = last.bank_details!, on = !!useLast[p.id];
-            const tick = (v: boolean) => {
-              setUseLast({ ...useLast, [p.id]: v });
-              if (v) { setHow({ ...how, [p.id]: 'bank' }); setPays({ ...pays, [p.id]: payFrom(last) }); }
-              else { setPays({ ...pays, [p.id]: emptyPay() }); }
+            // the bank details and the UPI ID used last time for this person (their latest request paid that way)
+            const lastBank = reqs.find(r => r.investor_id === p.id && r.method === 'bank' && r.bank_details && r.bank_details.account);
+            const lastUpi = reqs.find(r => r.investor_id === p.id && r.method === 'upi' && r.upi_id);
+            if (!lastBank && !lastUpi) return null;
+            const forName = p.self || b ? '' : ` for ${p.name}`;
+            const tick = (kind: 'bank' | 'upi', v: boolean) => {
+              setUseLast({ ...useLast, [p.id]: v ? kind : null });
+              const src = kind === 'bank' ? lastBank! : lastUpi!;
+              if (v) { setHow({ ...how, [p.id]: kind }); setPays({ ...pays, [p.id]: payFrom(src) }); }
+              else setPays({ ...pays, [p.id]: emptyPay() });
             };
+            const bd = lastBank?.bank_details;
             return (
-              <label className="check" style={{ alignItems: 'flex-start' }}>
-                <input type="checkbox" checked={on} onChange={e => tick(e.target.checked)} />
-                <span>Fill in my last bank details{p.self || b ? '' : ` for ${p.name}`}
-                  <span className="sub" style={{ display: 'block' }}>{bd.name} · A/c {bd.account} · IFSC {bd.ifsc}{bd.branch ? ' · ' + bd.branch : ''}</span></span>
-              </label>
+              <div style={{ display: 'grid', gap: 8 }}>
+                {lastBank && bd && <label className="check" style={{ alignItems: 'flex-start' }}>
+                  <input type="checkbox" checked={useLast[p.id] === 'bank'} onChange={e => tick('bank', e.target.checked)} />
+                  <span>Fill in my last bank details{forName}
+                    <span className="sub" style={{ display: 'block' }}>{bd.name} · A/c {bd.account} · IFSC {bd.ifsc}{bd.branch ? ' · ' + bd.branch : ''}</span></span>
+                </label>}
+                {lastUpi && <label className="check" style={{ alignItems: 'flex-start' }}>
+                  <input type="checkbox" checked={useLast[p.id] === 'upi'} onChange={e => tick('upi', e.target.checked)} />
+                  <span>Fill in my last UPI ID{forName}
+                    <span className="sub" style={{ display: 'block' }}>{lastUpi.upi_id}</span></span>
+                </label>}
+              </div>
             );
           })()}
           <Field label={`How should the ${w} be paid? *`} err={tried[p.id] && !how[p.id] ? 'Choose bank, UPI, cash or MT5.' : null}>
