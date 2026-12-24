@@ -22,18 +22,24 @@ import { PayChips, PayFields, PayView, emptyPay, payArgs, payErrors, payText, ty
    Returns already use the lower amount from the request date. The Super Admin pays and marks them completed. */
 
 type P = Pick<Profile, 'id' | 'code' | 'full_name' | 'phone' | 'introduced_by'>;
-interface Row extends Withdrawal { who?: P; ib?: P; by?: P }
+interface Row extends Withdrawal { who?: P; ib?: P; by?: P; invRank?: number | null; invPrincipal?: number }
 type Tab = 'pending' | 'completed' | 'cancelled' | 'all';
 /** A withdrawal's currency: its own, else the investor's. */
 const wc = (w: Withdrawal): 'INR' | 'AED' => (w.currency === 'AED' || w.currency === 'INR' ? w.currency : isAedInvestor(w.investor_id) ? 'AED' : 'INR');
 
 async function load() {
-  const [wds, people] = await Promise.all([
+  const [wds, people, invs] = await Promise.all([
     fetchAll<Withdrawal>((a, b) => api.from('withdrawals').select('*').order('requested_on', { ascending: false }).order('requested_at', { ascending: false }).range(a, b)),
-    fetchAll<P>((a, b) => api.from('profiles').select('id,code,full_name,phone,introduced_by').eq('role', 'investor').order('full_name').range(a, b))
+    fetchAll<P>((a, b) => api.from('profiles').select('id,code,full_name,phone,introduced_by').eq('role', 'investor').order('full_name').range(a, b)),
+    fetchAll<{ investor_id: string; principal: number }>((a, b) => api.from('investments').select('investor_id,principal').in('status', ['active', 'matured', 'redemption_requested', 'redemption_processing']).range(a, b))
   ]);
   const pm = new Map(people.map(p => [p.id, p]));
-  return { rows: wds.map<Row>(w => ({ ...w, who: pm.get(w.investor_id), ib: w.ib_id ? pm.get(w.ib_id) : undefined, by: w.requested_by && w.requested_by !== w.investor_id ? pm.get(w.requested_by) : undefined })), people };
+  // each investor's total live principal, and their rank (1 = most invested), so withdrawals can be arranged rank-wise
+  const principalBy = new Map<string, number>();
+  invs.forEach(i => principalBy.set(i.investor_id, (principalBy.get(i.investor_id) || 0) + Number(i.principal || 0)));
+  const rankBy = new Map<string, number>();
+  [...principalBy.entries()].sort((a, b) => b[1] - a[1]).forEach(([id], idx) => rankBy.set(id, idx + 1));
+  return { rows: wds.map<Row>(w => ({ ...w, who: pm.get(w.investor_id), ib: w.ib_id ? pm.get(w.ib_id) : undefined, by: w.requested_by && w.requested_by !== w.investor_id ? pm.get(w.requested_by) : undefined, invPrincipal: principalBy.get(w.investor_id) || 0, invRank: rankBy.get(w.investor_id) ?? null })), people };
 }
 
 export function Withdrawals() {
@@ -52,6 +58,7 @@ export function Withdrawals() {
   const cols: Col<Row>[] = useMemo(() => [
     { h: 'Request', m: true, v: r => r.code },
     { h: 'Investor', v: r => r.who?.full_name || '', r: r => r.who ? <><Link to={'/admin/investors/' + r.who.code}>{r.who.full_name}</Link><span className="sub">{r.who.code} · {r.who.phone}</span>{r.by && <span className="sub">requested by IB {r.by.full_name}</span>}</> : '—' },
+    { h: 'Rank', n: true, v: r => Number(r.invPrincipal || 0), r: r => r.invRank ? <><b>#{r.invRank}</b><span className="sub">{moneyIn(r.invPrincipal || 0, wc(r))} invested</span></> : <span className="muted">—</span> },
     { h: 'Withdrawal date', v: r => r.requested_on, r: r => date(r.requested_on) },
     { h: 'Amount', n: true, v: r => Number(r.amount), r: r => <b>{moneyIn(r.amount, wc(r))}</b> },
     { h: 'Pay to', v: r => payText(r) + (r.ib ? ' ' + r.ib.full_name : ''), r: r => r.method === 'ib' ? <>Transfer to IB<span className="sub">to {r.ib?.full_name || 'IB'} · needs approval</span></> : <PayView r={r} amount={moneyIn(r.amount, wc(r))} /> },
@@ -67,7 +74,7 @@ export function Withdrawals() {
   ], []);
   return (
     <>
-      <PageHead crumbs={['Withdrawals']} title="Withdrawals" sub="Taken automatically from the investor’s highest monthly ROI first, whatever the lock-in. Returns already use the lower amount from the request date. Pay the investor, then click Mark fulfilled."
+      <PageHead crumbs={['Withdrawals']} title="Withdrawals" sub="Arranged by investor rank (most invested first). Taken from the highest monthly ROI first; investor requests draw only from unlocked principal (locked investments are frozen until maturity). Returns already use the lower amount from the request date. Pay the investor, then click Mark fulfilled."
         actions={<>
           <button className="btn" disabled={!rows.length} onClick={() => downloadCsv('withdrawals-' + tab, ['Request', 'Investor ID', 'Investor', 'Phone', 'Applied on', 'Currency', 'Amount', 'Pay to', 'Taken from', 'Status', 'Paid on', 'Reference'],
             rows.map(r => { const k = wc(r) === 'AED' ? aedRate() : 1; return [r.code, r.who?.code, r.who?.full_name, r.who?.phone, r.requested_on, wc(r), (Number(r.amount) / k).toFixed(2), payText(r) + (r.ib ? ' ' + r.ib.full_name : ''), (r.allocations || []).map(p => `${p.code} ${(Number(p.amount) / k).toFixed(2)}`).join('; '), r.status, r.completed_on, r.payment_ref]; }))}><Icon name="download" />Export to Excel</button>

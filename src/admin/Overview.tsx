@@ -94,6 +94,12 @@ export function Overview() {
     <PageHead crumbs={['Overview']} title={`${greet}, ${first}`}
       sub={`${branchRow ? branchRow.name + ' branch' : 'All branches'} · portfolio as of ${date(q.data?.dash.today || today())} · all figures derived from ledger records`}
       actions={<>
+        <label className="date-range" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--muted)' }}>
+          <span>From</span>
+          <input type="month" className="input" style={{ width: 'auto' }} max={to} value={from} onChange={e => { if (e.target.value) setFrom(e.target.value); }} aria-label="From month" />
+          <span>to</span>
+          <input type="month" className="input" style={{ width: 'auto' }} min={from} max={today().slice(0, 7)} value={to} onChange={e => { if (e.target.value) setTo(e.target.value); }} aria-label="To month" />
+        </label>
         <select className="input" style={{ width: 'auto' }} value={branch} onChange={e => setBranch(e.target.value)} aria-label="Branch">
           <option value="">All branches</option>{(q.data?.branchList || []).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>

@@ -117,7 +117,7 @@ export function Investors() {
           </Empty>
         </div></div>
       ) : (
-        <DataTable<Row> key={branchParam} rows={rows} cols={cols} rowKey={r => r.id} searchPh="Search name, ID, email, phone" sort={3}
+        <DataTable<Row> key={branchParam} rows={rows} cols={cols} rowKey={r => r.id} searchPh="Search name, ID, email, phone" sort={3} stickyHeader
           text={r => `${r.code} ${r.email} ${r.phone} ${r.city}`}
           filters={[['All', 'all'], ...branches.map(b => [b.name, 'b:' + b.code] as [string, string]), ['No branch', 'b:'], ['KYC pending', 'pending'], ['Suspended', 'suspended']]}
           filterFn={(r, f) => f === 'all' || (f.startsWith('b:') ? (f === 'b:' ? !r.branch_id : branches.find(b => b.code === f.slice(2))?.id === r.branch_id) : r.kyc_status === f || r.account_status === f)}

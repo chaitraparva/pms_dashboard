@@ -352,6 +352,9 @@ const fourEyes = (prev: string | null, what: string) => {
 };
 const LIVE = ['active', 'matured', 'redemption_requested', 'redemption_processing'];
 const isUnlocked = (i: Row) => !!i.lockin_end_date && i.lockin_end_date <= today() && LIVE.includes(i.status);
+/** Unlocked as of a date: an investment with no lock-in is always unlocked; with a lock-in, it unlocks once its
+ *  maturity (lock-in end) date has passed. Used to freeze principal withdrawals while an investment is still locked. */
+const unlockedAsOf = (i: Row, d: string) => (Number(i.lockin_months) > 0 ? !!i.maturity_date && String(i.maturity_date) <= d : true);
 
 /* ---------- views ---------- */
 export function view(name: string): Row[] | null {
@@ -1026,7 +1029,7 @@ export function rpcCall(fn: string, a: Row): unknown {
     case 'withdrawal_preview': {
       // the Super Admin for anyone, an IB for a sub-investor under them, otherwise the signed-in investor
       const u = a.p_investor && (isAdmin() || isMySub(a.p_investor)) ? String(a.p_investor) : currentUid; if (!u) return [];
-      return planWithdrawal(u, Number(a.p_amount) || 0, isAdmin() && !blank(a.p_date) ? String(a.p_date) : undefined, pickWdCur(u, a.p_currency)).map(p => (isAdmin() ? p : { ...p, plan_rate: undefined }));
+      return planWithdrawal(u, Number(a.p_amount) || 0, isAdmin() && !blank(a.p_date) ? String(a.p_date) : undefined, pickWdCur(u, a.p_currency), !isAdmin()).map(p => (isAdmin() ? p : { ...p, plan_rate: undefined }));
     }
     case 'my_account': return myAccount();
     case 'running_month': return runningList(a.p_investor ? String(a.p_investor) : null, a.p_ib ? String(a.p_ib) : null);
@@ -1843,9 +1846,11 @@ export async function createIB(u: Row): Promise<{ id: string; code: string }> {
 /* ---------- withdrawals: always taken from the highest monthly ROI first, whatever the lock-in ---------- */
 const WD_LIVE = (i: Row) => LIVE.includes(i.status) && Number(i.principal) > 0;
 /** How a withdrawal is split: highest monthly ROI first, then the next, oldest first on equal rates. */
-function planWithdrawal(investorId: string, amount: number, on?: string, cur?: string | null): Row[] {
-  // on a given date only investments that had started by then can be used; only those in the withdrawal's currency
-  const invs = T('investments').filter(i => i.investor_id === investorId && WD_LIVE(i) && (!on || !i.start_date || String(i.start_date) <= on) && (!cur || invCur(i) === cur))
+function planWithdrawal(investorId: string, amount: number, on?: string, cur?: string | null, unlockedOnly = false): Row[] {
+  // on a given date only investments that had started by then can be used; only those in the withdrawal's currency.
+  // unlockedOnly (investor/IB requests): investments still within their lock-in period are frozen and cannot be drawn from.
+  const asOf = on || today();
+  const invs = T('investments').filter(i => i.investor_id === investorId && WD_LIVE(i) && (!on || !i.start_date || String(i.start_date) <= on) && (!cur || invCur(i) === cur) && (!unlockedOnly || unlockedAsOf(i, asOf)))
     .sort((x, y) => Number(y.monthly_rate) - Number(x.monthly_rate) || String(x.start_date).localeCompare(String(y.start_date)));
   let left = round2(amount); const out: Row[] = [];
   for (const i of invs) {
@@ -1930,7 +1935,7 @@ function applyInOrder(who: Row, from: string, w: Row | null, drop: string | null
   S.tables.ledger_entries = T('ledger_entries').filter(l => !(l.source_table === 'withdrawals' && out.has(String(l.source_id).split(':')[0])));
   // 2. apply them again, oldest first
   [...lifted, ...(w ? [w] : [])].sort(wdOrder).forEach(x => {
-    const plan = planWithdrawal(who.id, Number(x.amount), String(x.requested_on), wdCur(x));
+    const plan = planWithdrawal(who.id, Number(x.amount), String(x.requested_on), wdCur(x), !!x.unlocked_only);
     const got = round2(plan.reduce((t, q) => t + Number(q.amount), 0));
     if (got < Number(x.amount)) {
       if (x === w) fail(`${who.full_name} can withdraw up to ${fmtMoney(got, who.id, wdCur(x))} on ${fmtDate(x.requested_on)}.`);
@@ -2009,7 +2014,7 @@ function requestWithdrawal(a: Row): string {
   const attachments = cleanAttachments(a.p_attachments);
   const id = uuid(), code = 'WDR-' + pad(nextSeq('withdrawal', 1), 5);
   const row: Row = { id, code, investor_id: who.id, amount, currency: pickWdCur(who.id, a.p_currency), method, ...to, ib_id: method === 'ib' ? ib!.id : null, note: str(a.p_note), status: paid ? 'completed' : 'pending', requested_on: d, requested_at: nowIso(), requested_by: currentUid,
-    allocations: [], attachments, completed_on: paid ? str(a.p_paid_on, d) : null, completed_by: paid ? currentUid : null, payment_ref: paid ? str(a.p_ref) || null : null, admin_note: null, cancelled_reason: null, updated_at: nowIso() };
+    allocations: [], unlocked_only: !isAdmin(), attachments, completed_on: paid ? str(a.p_paid_on, d) : null, completed_by: paid ? currentUid : null, payment_ref: paid ? str(a.p_ref) || null : null, admin_note: null, cancelled_reason: null, updated_at: nowIso() };
   const how = wdHow(row);
   const parts = placeWithdrawal(row, who);
   T('withdrawals').push(row);
@@ -2181,9 +2186,9 @@ function updateWithdrawal(a: Row) {
   const ib = who.introduced_by ? T('profiles').find(p => p.id === who.introduced_by && p.role === 'investor') || null : null;
   if (method === 'ib' && !ib) fail(`${who.full_name} is not under an IB, so a transfer to an IB is not possible.`);
   const invs = undoWithdrawal(w);
-  const available = round2(T('investments').filter(i => i.investor_id === who.id && WD_LIVE(i) && invCur(i) === wdCur(w)).reduce((x, i) => x + Number(i.principal), 0));
+  const available = round2(T('investments').filter(i => i.investor_id === who.id && WD_LIVE(i) && invCur(i) === wdCur(w) && (!w.unlocked_only || unlockedAsOf(i, String(w.requested_on)))).reduce((x, i) => x + Number(i.principal), 0));
   if (amount > available) fail(`Up to ${fmtMoney(available, who.id, wdCur(w))} can be withdrawn.`);
-  const parts = planWithdrawal(who.id, amount, String(w.requested_on), wdCur(w));
+  const parts = planWithdrawal(who.id, amount, String(w.requested_on), wdCur(w), !!w.unlocked_only);
   if (round2(parts.reduce((t, q) => t + Number(q.amount), 0)) < amount) fail(`Up to ${fmtMoney(round2(parts.reduce((t, q) => t + Number(q.amount), 0)), who.id, wdCur(w))} can be withdrawn on ${fmtDate(w.requested_on)}.`);
   Object.assign(w, { amount, method, ...to, ib_id: method === 'ib' ? ib!.id : null, note: a.p_note != null ? str(a.p_note).trim() : w.note, allocations: parts, updated_at: nowIso() });
   if (a.p_attachments != null) w.attachments = cleanAttachments(a.p_attachments);

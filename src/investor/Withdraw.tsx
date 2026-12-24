@@ -14,7 +14,8 @@ import { DateInput } from '../ui/DateInput';
 import { AedNote, CurChips, toInr, type AmtCur } from '../ui/CurAmount';
 import { PayChips, PayFields, emptyPay, payArgs, payErrors, payFrom, payText, type PayDetails, type PayMethod } from '../ui/PayTo';
 
-/* Withdrawals. The amount is always taken from the highest monthly ROI first, whatever the lock-in.
+/* Withdrawals. The amount is always taken from the highest monthly ROI first, from unlocked principal only.
+   Investments still within their lock-in period are frozen: their principal cannot be withdrawn until the lock-in ends.
    From the day of the request, returns are calculated on the lower amount. The company pays and marks it completed.
    An investor requests for themselves; an IB also for the sub-investors under them.
    Paid by bank (the person fills in name, account no., IFSC, branch), UPI, cash, to an MT5 ID, or transferred to the IB
@@ -114,7 +115,7 @@ export function Withdraw() {
 
   return (
     <>
-      <PageHead crumbs={['Withdraw']} title="Withdraw" sub="Money is taken from the highest monthly ROI first. From the day of the request, returns are calculated on the lower amount." />
+      <PageHead crumbs={['Withdraw']} title="Withdraw" sub="Money is taken from your unlocked principal, highest monthly ROI first. Principal still within its lock-in period is frozen until it matures. From the day of the request, returns are calculated on the lower amount." />
       {acc && acc.subs.length > 0 && (
         <div className="card"><div className="card-b">
           <Field label="Withdraw for">
@@ -137,7 +138,7 @@ export function Withdraw() {
         <div className="card">
           <div className="card-h"><h3>{forMe ? 'Apply for a withdrawal' : `Withdrawal for ${sub!.full_name}`}</h3></div>
           <div className="card-b">
-            {!order ? <Loading rows={2} /> : !parts.length ? <Empty title="Nothing to withdraw">{forMe ? 'You have' : sub!.full_name + ' has'} no live investment right now.</Empty> : (
+            {!order ? <Loading rows={2} /> : !parts.length ? <Empty title="Nothing to withdraw">{forMe ? 'You have' : sub!.full_name + ' has'} no unlocked principal to withdraw right now. Any investment still within its lock-in period is frozen until it matures.</Empty> : (
               <div className="form">
                 {myCurs.length > 1 && <Field label="Withdraw from"><CurChips cur={amtCur} onChange={c => { setWdc(c); setAmount(''); }} rate={aedRate} /><p className="hint">{amtCur === 'AED' ? 'Your AED investments.' : 'Your INR investments.'}</p></Field>}
                 <Field label={`Amount (${amtCur}) *`} err={tried ? err : null} hint={`Up to ${money(available)}.`}>
@@ -171,7 +172,7 @@ export function Withdraw() {
             {parts.length ? <div className="list">{parts.map((p, k) => { const i = lockOf(p.investment_id); return (
               <div key={p.investment_id}><div className="grow"><b>{k + 1}. {p.code} · {rateShort(p.rate)} a month</b><span>{money(p.before)}{i ? (i.lockin_months ? ` · lock-in until ${date(i.maturity_date)}` : ' · no lock-in') : ''}</span></div></div>
             ); })}</div> : <Empty title="No live investments" />}
-            <p className="hint" style={{ marginTop: 10 }}>A withdrawal is allowed whatever the lock-in.</p>
+            <p className="hint" style={{ marginTop: 10 }}>Only unlocked principal is shown here. Investments still within their lock-in period are frozen until they mature.</p>
           </div>
         </div>
       </div>

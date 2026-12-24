@@ -33,6 +33,8 @@ interface Props<T> {
   emptyTitle?: string;
   empty?: string;
   select?: { selected: Set<string>; onChange: (s: Set<string>) => void; can?: (r: T) => boolean };
+  /** keep the table header visible while scrolling a long list */
+  stickyHeader?: boolean;
 }
 
 /** Card with search, filter chips, sortable headers and pagination (same look as the design). */
@@ -85,7 +87,7 @@ export function DataTable<T>(p: Props<T>) {
           {p.tools && <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>{p.tools}</div>}
         </div>
       )}
-      <div className="tbl">
+      <div className={"tbl" + (p.stickyHeader ? " sticky" : "")}>
         {rows.length ? (
           <table>
             <thead>
